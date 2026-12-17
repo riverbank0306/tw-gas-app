@@ -3,15 +3,18 @@ import io
 import json
 import math
 import os
+import re
+import time
 from collections import Counter
 from datetime import datetime, timezone, timedelta
 import requests
+from bs4 import BeautifulSoup
 import urllib3
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 HEADERS = {
-    "User-Agent": "TwGasAppStationUpdater/2.0 (Personal Taiwan Gas Station Map)"
+    "User-Agent": "TwGasAppStationUpdater/3.0 (Personal Taiwan Gas Station Map)"
 }
 
 OVERPASS_ENDPOINTS = [
@@ -38,6 +41,26 @@ def haversine_m(lat1, lng1, lat2, lng2):
     return 2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
+def norm_tw(text):
+    if not text:
+        return ""
+    t = str(text).replace("臺", "台").replace("　", "").replace(" ", "").strip()
+    return t
+
+
+def station_key_tokens(name):
+    n = norm_tw(name)
+    for stop in ("台灣中油", "中油", "台亞石油", "台亞", "台塑石化", "台塑", "福懋", "統一精工", "速邁樂", "全國", "山隆", "台糖", "北基", "加油站", "直營", "加盟", "站"):
+        n = n.replace(stop, "")
+    return n.strip()
+
+
+def extract_city(addr):
+    a = norm_tw(addr)
+    m = re.match(r"^([一-鿿]{2}[縣市])", a)
+    return m.group(1) if m else ""
+
+
 def parse_bool_fuel(val):
     if val is None:
         return None
@@ -59,7 +82,6 @@ def normalize_brand_and_type(name, raw_brand="", raw_operator="", raw_type=""):
     elif "加盟" in raw_type or "民營" in raw_type or "加盟" in combined:
         op_type = "FRANCHISE"
 
-    # 依品牌精確順序辨識（避免台亞/福懋/台塑互相混淆）
     if "中油" in combined or "CPC" in combined_upper or "中國石油" in combined:
         brand = "CPC"
         if op_type == "UNKNOWN" and ("台灣中油股份有限公司" in raw_operator or raw_operator.strip() == "台灣中油"):
@@ -78,10 +100,8 @@ def normalize_brand_and_type(name, raw_brand="", raw_operator="", raw_type=""):
         brand = "SANLUNG"
     elif "台糖" in combined or "臺糖" in combined or "TAISUGAR" in combined_upper:
         brand = "TAISUGAR"
-    elif "北基" in combined or "BEIJI" in combined_upper:
+    elif "北基" in combined or "BEIJI" in combined_upper or "NSPCO" in combined_upper:
         brand = "BEIJI"
-    elif "西歐" in combined or "XIOU" in combined_upper:
-        brand = "XIOU"
     elif "台塑" in combined or "臺塑" in combined or "FPCC" in combined_upper or "FORMOSA PETROCHEMICAL" in combined_upper:
         brand = "FPCC"
         if op_type == "UNKNOWN":
@@ -93,7 +113,7 @@ def normalize_brand_and_type(name, raw_brand="", raw_operator="", raw_type=""):
 
 
 def fetch_cpc_6065():
-    """從政府資料開放平臺 API v2 取得資料集 6065（台灣中油加油站服務資訊）"""
+    """1. 台灣中油官方資料集 6065（含官方經緯度、直營/加盟、92/95/98/超級柴油）"""
     stations = []
     meta_url = "https://data.gov.tw/api/v2/rest/dataset/6065"
     resp = safe_get(meta_url)
@@ -133,8 +153,7 @@ def fetch_cpc_6065():
             except UnicodeDecodeError:
                 continue
         if content:
-            reader = csv.DictReader(io.StringIO(content))
-            rows = list(reader)
+            rows = list(csv.DictReader(io.StringIO(content)))
 
     for idx, r in enumerate(rows):
         def get_field(keys):
@@ -148,11 +167,9 @@ def fetch_cpc_6065():
         if not name:
             continue
 
-        lat_str = get_field(["緯度", "Lat", "Y座標"])
-        lng_str = get_field(["經度", "Lng", "Lon", "X座標"])
         try:
-            lat = float(lat_str)
-            lng = float(lng_str)
+            lat = float(get_field(["緯度", "Lat", "Y座標"]))
+            lng = float(get_field(["經度", "Lng", "Lon", "X座標"]))
             if not (21.0 <= lat <= 26.5 and 118.0 <= lng <= 123.0):
                 continue
         except ValueError:
@@ -193,21 +210,98 @@ def fetch_cpc_6065():
             "lng": round(lng, 6),
             "addr": full_addr,
             "hours": hours,
-            "fuels": {
-                "g92": f92,
-                "g95": f95,
-                "g98": f98,
-                "diesel": fdiesel
-            },
-            "source": "CPC_6065"
+            "fuels": {"g92": f92, "g95": f95, "g98": f98, "diesel": fdiesel},
+            "source": "CPC_OFFICIAL"
         })
 
     print(f"Loaded {len(stations)} CPC stations from dataset 6065.")
     return stations
 
 
+def fetch_ftc_official():
+    """2. 福懋加油站官網（含官方站名、地址與精確 92/95+/98/超柴 油品）"""
+    official = []
+    seen = set()
+    try:
+        for page in range(1, 20):
+            url = f"https://www.ftc.com.tw/oil/station_list.php?topage={page}"
+            resp = safe_get(url, timeout=20)
+            if resp.status_code != 200:
+                break
+            soup = BeautifulSoup(resp.text, "html.parser")
+            rows = soup.select("table tr")
+            added_this_page = 0
+            for tr in rows:
+                cols = [c.get_text(" ", strip=True) for c in tr.select("td")]
+                if len(cols) >= 4 and ("站" in cols[0] or "路" in cols[1] or "街" in cols[1]):
+                    name = cols[0]
+                    addr = cols[1]
+                    fuel_text = cols[3]
+                    if not name or not addr or name == "站名":
+                        continue
+                    key = norm_tw(name + addr)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    official.append({
+                        "name": name if "福懋" in name else f"福懋 {name}",
+                        "brand": "FML",
+                        "type": "DIRECT",
+                        "addr": addr,
+                        "hours": "未提供",
+                        "fuels": {
+                            "g92": "92" in fuel_text,
+                            "g95": "95" in fuel_text,
+                            "g98": "98" in fuel_text,
+                            "diesel": ("柴" in fuel_text),
+                        },
+                        "source": "FTC_OFFICIAL"
+                    })
+                    added_this_page += 1
+            if added_this_page == 0:
+                break
+    except Exception as e:
+        print(f"FTC official fetch note: {e}")
+    print(f"Fetched {len(official)} official FTC (福懋) records.")
+    return official
+
+
+def fetch_taiya_official():
+    """3. 台亞石油官網（官方直營站名、地址、營業時間）"""
+    official = []
+    seen = set()
+    try:
+        url = "https://www.formosaoil.com.tw/j2tk/cus/sta/Cc1s02.do?dc_btn_0=Func_Search"
+        resp = safe_get(url, timeout=25)
+        if resp.status_code == 200:
+            soup = BeautifulSoup(resp.text, "html.parser")
+            for tr in soup.select("table tr"):
+                cols = [c.get_text(" ", strip=True) for c in tr.select("td")]
+                if len(cols) >= 3 and ("站" in cols[0]) and any(x in cols[1] for x in ("市", "縣", "路", "街", "道")):
+                    name = cols[0]
+                    addr = cols[1]
+                    hours = cols[3] if len(cols) >= 4 else "未提供"
+                    key = norm_tw(name + addr)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    official.append({
+                        "name": name if "台亞" in name else f"台亞 {name}",
+                        "brand": "TAIYA",
+                        "type": "DIRECT",
+                        "addr": addr,
+                        "hours": hours or "未提供",
+                        "fuels": {"g92": None, "g95": None, "g98": None, "diesel": None},
+                        "source": "TAIYA_OFFICIAL"
+                    })
+    except Exception as e:
+        print(f"Taiya official fetch note: {e}")
+    print(f"Fetched {len(official)} official TAIYA (台亞) records.")
+    return official
+
+
 def fetch_osm_taiwan_stations():
-    """從 OpenStreetMap Overpass API 取得台灣全區（含離島）所有品牌加油站"""
+    """4. OpenStreetMap Overpass API（台灣全區所有加油站座標）"""
     query = """
     [out:json][timeout:90];
     area["ISO3166-1"="TW"][admin_level=2]->.tw;
@@ -262,10 +356,12 @@ def fetch_osm_taiwan_stations():
 
         if not name and not raw_brand and not raw_operator:
             continue
+        # 跳過已全面停業換牌之舊西歐站名若無新品牌標記
+        if "西歐" in name and not raw_brand:
+            continue
 
         brand, op_type = normalize_brand_and_type(name, raw_brand, raw_operator, "")
 
-        # 組合地址
         addr_full = (tags.get("addr:full") or "").strip()
         if not addr_full:
             parts = [
@@ -305,8 +401,94 @@ def fetch_osm_taiwan_stations():
     return stations
 
 
-def merge_stations(cpc_list, osm_list):
-    """以中油官方 6065 為主，合併 OSM 全台跨品牌站點（避免誤刪對街不同品牌加油站）"""
+def load_existing_geocache(path):
+    cache = {}
+    if os.path.exists(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                old = json.load(f)
+            for s in old.get("stations", []):
+                if s.get("addr") and s.get("lat") and s.get("lng"):
+                    cache[norm_tw(s["addr"])] = (s["lat"], s["lng"])
+        except Exception:
+            pass
+    return cache
+
+
+def enrich_with_official(osm_list, official_records, geocache):
+    """將福懋、台亞官網正確站名、地址、油品回填至對應 OSM 座標；未匹配者視上限溫和轉座標"""
+    matched_count = 0
+    geocoded_added = []
+    geocode_budget = 30  # 每次執行最多向 Nominatim 查詢 30 筆新站（遵守 1 req/s 規範）
+
+    for off in official_records:
+        off_token = station_key_tokens(off["name"])
+        off_city = extract_city(off["addr"])
+        best = None
+
+        for st in osm_list:
+            if st["brand"] != off["brand"]:
+                continue
+            st_token = station_key_tokens(st["name"])
+            if off_token and st_token and (off_token == st_token or (len(off_token) >= 2 and off_token in st_token)):
+                st_city = extract_city(st["addr"])
+                if not off_city or not st_city or off_city == st_city:
+                    best = st
+                    break
+
+        if best:
+            best["name"] = off["name"]
+            if off["addr"]:
+                best["addr"] = off["addr"]
+            if off["hours"] and off["hours"] != "未提供":
+                best["hours"] = off["hours"]
+            if off["type"] != "UNKNOWN":
+                best["type"] = off["type"]
+            for fk in ("g92", "g95", "g98", "diesel"):
+                if off["fuels"].get(fk) is not None:
+                    best["fuels"][fk] = off["fuels"][fk]
+            best["source"] = f"{off['source']}+OSM"
+            matched_count += 1
+        else:
+            # 先查上次已存座標快取
+            naddr = norm_tw(off["addr"])
+            coords = geocache.get(naddr)
+            if not coords and geocode_budget > 0 and naddr:
+                try:
+                    time.sleep(1.1)
+                    geocode_budget -= 1
+                    r = requests.get(
+                        "https://nominatim.openstreetmap.org/search",
+                        params={"q": off["addr"], "format": "json", "countrycodes": "tw", "limit": 1},
+                        headers=HEADERS,
+                        timeout=12,
+                    )
+                    if r.status_code == 200 and r.json():
+                        item = r.json()[0]
+                        lat, lng = float(item["lat"]), float(item["lon"])
+                        if 21.5 <= lat <= 26.5 and 118.0 <= lng <= 122.5:
+                            coords = (round(lat, 6), round(lng, 6))
+                except Exception:
+                    pass
+            if coords:
+                geocoded_added.append({
+                    "id": f"OFF_{off['brand']}_{len(geocoded_added)}",
+                    "name": off["name"],
+                    "brand": off["brand"],
+                    "type": off["type"],
+                    "lat": coords[0],
+                    "lng": coords[1],
+                    "addr": off["addr"],
+                    "hours": off["hours"],
+                    "fuels": off["fuels"],
+                    "source": off["source"],
+                })
+
+    print(f"Official cross-match: enriched {matched_count} OSM stations, added {len(geocoded_added)} official geocoded stations.")
+    return osm_list + geocoded_added
+
+
+def merge_stations(cpc_list, other_list):
     final_list = []
     grid = {}
 
@@ -319,7 +501,7 @@ def merge_stations(cpc_list, osm_list):
     for st in cpc_list:
         add_to_grid(st)
 
-    for st in osm_list:
+    for st in other_list:
         gx = int(st["lat"] * 1000)
         gy = int(st["lng"] * 1000)
         is_dup = False
@@ -327,7 +509,6 @@ def merge_stations(cpc_list, osm_list):
             for dy in (-1, 0, 1):
                 for existing in grid.get((gx + dx, gy + dy), []):
                     dist = haversine_m(st["lat"], st["lng"], existing["lat"], existing["lng"])
-                    # 同品牌 95 公尺內視為同一站；不同品牌僅 25 公尺內重疊才視為重複（避免刪掉對街競品）
                     if existing["brand"] == st["brand"] and dist < 95:
                         is_dup = True
                         break
@@ -345,20 +526,23 @@ def merge_stations(cpc_list, osm_list):
 
 
 def main():
+    os.makedirs("docs", exist_ok=True)
+    output_path = os.path.join("docs", "stations.json")
+    geocache = load_existing_geocache(output_path)
+
     cpc_list = []
     try:
         cpc_list = fetch_cpc_6065()
     except Exception as e:
         print(f"Error fetching CPC 6065: {e}")
 
+    official_others = fetch_ftc_official() + fetch_taiya_official()
     osm_list = fetch_osm_taiwan_stations()
-    final_list = merge_stations(cpc_list, osm_list)
+    enriched_others = enrich_with_official(osm_list, official_others, geocache)
+    final_list = merge_stations(cpc_list, enriched_others)
 
     brand_counts = Counter(f"{s['brand']}:{s['type']}" for s in final_list)
     print("Brand summary:", dict(sorted(brand_counts.items())))
-
-    os.makedirs("docs", exist_ok=True)
-    output_path = os.path.join("docs", "stations.json")
 
     if len(final_list) == 0 and os.path.exists(output_path):
         print("Fetched 0 stations; keeping existing docs/stations.json.")

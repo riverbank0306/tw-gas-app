@@ -53,13 +53,69 @@
     .chip.fuel.active { background: #047857; border-color: #047857; }
     .map-meta { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--muted); padding-top: 2px; gap: 8px; }
     .map-meta label { display: flex; align-items: center; gap: 4px; cursor: pointer; flex-shrink: 0; }
+    .size-bar { display: flex; align-items: center; gap: 8px; margin-top: 5px; font-size: 12px; color: #334155; }
+    .size-bar input[type="range"] { flex: 1; accent-color: var(--primary); height: 18px; }
     #map-wrap { flex: 1; position: relative; }
     #map { width: 100%; height: 100%; }
     .locate-btn { position: absolute; right: 12px; bottom: 20px; z-index: 600; background: #fff; border: 1px solid #cbd5e1; border-radius: 50%; width: 44px; height: 44px; font-size: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.22); cursor: pointer; }
 
+    /* 官方 Logo 標記樣式 */
+    .gas-pin {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.38);
+      box-sizing: border-box;
+    }
+    .gas-pin img {
+      width: 74%;
+      height: 74%;
+      object-fit: contain;
+      border-radius: 4px;
+      pointer-events: none;
+    }
+    .gas-pin .fallback-txt {
+      display: none;
+      font-weight: 800;
+      color: #ffffff;
+      line-height: 1;
+      text-align: center;
+      pointer-events: none;
+    }
+    .gas-pin.no-img .fallback-txt { display: block; }
+    .gas-pin.no-img img { display: none; }
+    .gas-pin .sub-dot {
+      position: absolute;
+      top: -3px;
+      right: -3px;
+      border-radius: 50%;
+      color: #fff;
+      font-weight: 800;
+      border: 1.5px solid #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+    .gas-pin::after {
+      content: "";
+      position: absolute;
+      bottom: -6px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 0;
+      height: 0;
+      border-left: 5px solid transparent;
+      border-right: 5px solid transparent;
+      border-top: 7px solid var(--pin-color, #0f4c81);
+    }
+
     /* 站點彈窗雙按鈕 */
     .popup-actions { display: flex; gap: 6px; margin-top: 8px; }
-    .popup-btn { flex: 1; padding: 7px 6px; border: none; border-radius: 6px; font-size: 12px; font-weight: 700; cursor: pointer; text-align: center; }
+    .popup-btn { flex: 1; padding: 8px 6px; border: none; border-radius: 6px; font-size: 12px; font-weight: 700; cursor: pointer; text-align: center; }
     .popup-btn.view { background: #e0f2fe; color: #0369a1; border: 1px solid #7dd3fc; }
     .popup-btn.nav { background: #0f4c81; color: #fff; }
 
@@ -123,7 +179,7 @@
       <div class="card">
         <div class="card-title">
           <span>台塑石化（FPCC）本週牌價</span>
-          <span class="sub">來源：經濟部能源署</span>
+          <span id="fpcc-date" class="sub">來源：經濟部能源署</span>
         </div>
         <div class="price-grid">
           <div class="price-box"><div class="fuel-label">92 無鉛汽油</div><div class="fuel-val" id="fpcc-92">--</div></div>
@@ -140,7 +196,7 @@
         </div>
         <div id="alarm-status" class="sub" style="margin-bottom:4px;font-weight:600;color:#0f4c81;">檢查鬧鐘狀態中...</div>
         <div class="sub" style="line-height:1.5;">
-          每天 18:00 自動檢查台灣中油調價新聞稿，有新公告立刻推播（不重複通知）。
+          每天 18:00 喚醒一次檢查中油最新調價新聞稿，其餘時間完全休眠不耗電。
         </div>
         <div class="btn-row">
           <button class="btn" onclick="triggerTestNotify()">測試通知</button>
@@ -161,6 +217,11 @@
             <input type="checkbox" id="chk-include-unknown" onchange="renderMarkers()" />
             含未標示油品站
           </label>
+        </div>
+        <div class="size-bar">
+          <span>Logo 大小</span>
+          <input type="range" id="logo-size-slider" min="24" max="56" step="2" value="36" oninput="onLogoSizeInput(this.value)" onchange="onLogoSizeChange(this.value)" />
+          <span id="logo-size-val" style="min-width:34px;text-align:right;font-weight:700;">36px</span>
         </div>
       </div>
       <div id="map-wrap">
@@ -193,7 +254,6 @@
       { id: 'SANLUNG', label: '山隆' },
       { id: 'TAISUGAR', label: '台糖' },
       { id: 'BEIJI', label: '北基' },
-      { id: 'XIOU', label: '西歐' },
       { id: 'OTHER', label: '其他民營' }
     ];
 
@@ -205,24 +265,25 @@
       { id: 'diesel', label: '超級柴油' }
     ];
 
-    // 各品牌專屬視覺樣式與向量 Logo 配置
     const BRAND_STYLES = {
-      CPC_DIRECT:      { bg: '#005BAC', accent: '#E60012', text: '中油', sub: '直', shape: 'cpc' },
-      CPC_FRANCHISE:   { bg: '#2563EB', accent: '#93C5FD', text: '中油', sub: '加', shape: 'cpc' },
-      TAIYA_DIRECT:    { bg: '#004EA2', accent: '#EF4444', text: '台亞', sub: '直', shape: 'taiya' },
-      TAIYA_FRANCHISE: { bg: '#B91C1C', accent: '#60A5FA', text: '台亞', sub: '加', shape: 'taiya' },
-      FPCC:            { bg: '#1D4ED8', accent: '#F87171', text: '台塑', sub: '加', shape: 'taiya' },
-      SMILE:           { bg: '#F97316', accent: '#16A34A', text: '統一', sub: '',   shape: 'smile' },
-      FML:             { bg: '#008C45', accent: '#A7F3D0', text: '福懋', sub: '',   shape: 'fml' },
-      NPC:             { bg: '#DC2626', accent: '#FACC15', text: '全國', sub: '',   shape: 'npc' },
-      SANLUNG:         { bg: '#1E3A8A', accent: '#EF4444', text: '山隆', sub: '',   shape: 'sanlung' },
-      TAISUGAR:        { bg: '#0284C7', accent: '#22C55E', text: '台糖', sub: '',   shape: 'leaf' },
-      BEIJI:           { bg: '#0F766E', accent: '#FDE047', text: '北基', sub: '',   shape: 'default' },
-      XIOU:            { bg: '#6D28D9', accent: '#FBBF24', text: '西歐', sub: '',   shape: 'default' },
-      OTHER:           { bg: '#475569', accent: '#CBD5E1', text: '油站', sub: '',   shape: 'default' }
+      CPC_DIRECT:      { border: '#005BAC', badgeBg: '#E60012', text: '中油', sub: '直', logo: 'logos/cpc.png' },
+      CPC_FRANCHISE:   { border: '#2563EB', badgeBg: '#3B82F6', text: '中油', sub: '加', logo: 'logos/cpc.png' },
+      TAIYA_DIRECT:    { border: '#004EA2', badgeBg: '#DC2626', text: '台亞', sub: '直', logo: 'logos/taiya.png' },
+      TAIYA_FRANCHISE: { border: '#B91C1C', badgeBg: '#2563EB', text: '台亞', sub: '加', logo: 'logos/taiya.png' },
+      FPCC:            { border: '#1D4ED8', badgeBg: '#DC2626', text: '台塑', sub: '加', logo: 'logos/fpcc.png' },
+      SMILE:           { border: '#F97316', badgeBg: '#16A34A', text: '統一', sub: '',   logo: 'logos/smile.png' },
+      FML:             { border: '#008C45', badgeBg: '#008C45', text: '福懋', sub: '',   logo: 'logos/fml.png' },
+      NPC:             { border: '#DC2626', badgeBg: '#DC2626', text: '全國', sub: '',   logo: 'logos/npc.png' },
+      SANLUNG:         { border: '#1E3A8A', badgeBg: '#DC2626', text: '山隆', sub: '',   logo: 'logos/sanlung.png' },
+      TAISUGAR:        { border: '#0284C7', badgeBg: '#16A34A', text: '台糖', sub: '',   logo: 'logos/taisugar.png' },
+      BEIJI:           { border: '#0F766E', badgeBg: '#0F766E', text: '北基', sub: '',   logo: 'logos/beiji.png' },
+      OTHER:           { border: '#475569', badgeBg: '#475569', text: '油站', sub: '',   logo: '' }
     };
 
     const iconCache = new Map();
+    let logoSize = Number(localStorage.getItem('twgas_logo_size')) || 36;
+    if (logoSize < 24 || logoSize > 56) logoSize = 36;
+
     let selectedBrands = new Set(['ALL']);
     let selectedFuel = 'ALL';
     let allStations = [];
@@ -241,6 +302,18 @@
       window._toastTimer = setTimeout(() => { el.style.display = 'none'; }, 3500);
     }
     window.onToast = showToast;
+
+    function onLogoSizeInput(val) {
+      document.getElementById('logo-size-val').textContent = `${val}px`;
+    }
+
+    function onLogoSizeChange(val) {
+      logoSize = Number(val) || 36;
+      localStorage.setItem('twgas_logo_size', String(logoSize));
+      document.getElementById('logo-size-val').textContent = `${logoSize}px`;
+      iconCache.clear();
+      renderMarkers();
+    }
 
     function switchTab(tab) {
       currentTab = tab;
@@ -293,6 +366,9 @@
         document.getElementById('fpcc-95').innerHTML = fmtPrice(fpcc.g95);
         document.getElementById('fpcc-98').innerHTML = fmtPrice(fpcc.g98);
         document.getElementById('fpcc-d').innerHTML = fmtPrice(fpcc.diesel);
+        if (fpcc.effectiveDate) {
+          document.getElementById('fpcc-date').textContent = `生效：${fpcc.effectiveDate}｜能源署`;
+        }
 
         if (news.title) {
           document.getElementById('news-card').style.display = 'block';
@@ -390,7 +466,6 @@
       if (map) return;
       map = L.map('map').setView([23.9738, 120.9820], 8);
 
-      // Google 地圖繁體中文街道圖（預設）、衛星混合圖、以及 OpenStreetMap 備援圖層
       const googleRoad = L.tileLayer('https://mt{s}.google.com/vt/lyrs=m&hl=zh-TW&x={x}&y={y}&z={z}', {
         maxZoom: 20,
         subdomains: ['0', '1', '2', '3'],
@@ -429,50 +504,38 @@
 
     function getBrandIcon(st, isUnknownFuel) {
       const styleKey = getBrandStyleKey(st);
-      const cacheKey = `${styleKey}_${isUnknownFuel ? 'u' : 'k'}`;
+      const cacheKey = `${styleKey}_${logoSize}_${isUnknownFuel ? 'u' : 'k'}`;
       if (iconCache.has(cacheKey)) return iconCache.get(cacheKey);
 
       const s = BRAND_STYLES[styleKey] || BRAND_STYLES.OTHER;
-      const opacityStyle = isUnknownFuel ? 'opacity:0.58;filter:grayscale(55%);' : '';
-
-      // 依各品牌特徵繪製上方小徽章圖騰
-      let motif = '';
-      if (s.shape === 'cpc') {
-        motif = `<circle cx="17" cy="9.5" r="4.2" fill="#fff"/><path d="M17 6.2 C18.8 8.3 18.8 10.7 17 12.6 C15.2 10.7 15.2 8.3 17 6.2 Z" fill="${s.accent}"/>`;
-      } else if (s.shape === 'taiya') {
-        motif = `<path d="M10 11 Q17 5.5 24 11 Q17 9 10 11 Z" fill="${s.accent}"/><circle cx="17" cy="8.5" r="2" fill="#fff"/>`;
-      } else if (s.shape === 'smile') {
-        motif = `<circle cx="14.5" cy="8.2" r="1.2" fill="#fff"/><circle cx="19.5" cy="8.2" r="1.2" fill="#fff"/><path d="M13 10.8 Q17 14 21 10.8" fill="none" stroke="${s.accent}" stroke-width="2" stroke-linecap="round"/>`;
-      } else if (s.shape === 'fml') {
-        motif = `<polygon points="17,5.5 22,9.5 17,13.5 12,9.5" fill="#fff"/><polygon points="17,7.4 19.6,9.5 17,11.6 14.4,9.5" fill="${s.bg}"/>`;
-      } else if (s.shape === 'npc') {
-        motif = `<circle cx="17" cy="9.5" r="4" fill="${s.accent}"/><circle cx="17" cy="9.5" r="1.8" fill="${s.bg}"/>`;
-      } else if (s.shape === 'sanlung') {
-        motif = `<polygon points="11.5,12.5 15.5,6.5 19.5,12.5" fill="#fff"/><polygon points="16,12.5 19.5,7.8 23,12.5" fill="${s.accent}"/>`;
-      } else if (s.shape === 'leaf') {
-        motif = `<path d="M12.5 12 Q17 5.5 21.5 7.5 Q20 13 12.5 12 Z" fill="${s.accent}"/>`;
-      } else {
-        motif = `<rect x="13.5" y="6.2" width="7" height="6.8" rx="1.2" fill="#fff"/>`;
-      }
+      const sz = logoSize;
+      const borderW = sz >= 42 ? 3 : 2.5;
+      const dotSz = Math.max(13, Math.round(sz * 0.38));
+      const dotFont = Math.max(8, Math.round(sz * 0.23));
+      const txtFont = Math.max(9, Math.round(sz * 0.28));
+      const opacityStyle = isUnknownFuel ? 'opacity:0.55;filter:grayscale(60%);' : '';
 
       const subBadge = s.sub
-        ? `<circle cx="29" cy="7" r="5.5" fill="${s.accent}" stroke="#fff" stroke-width="1.2"/><text x="29" y="10" text-anchor="middle" font-size="7.5" font-weight="800" fill="#fff">${s.sub}</text>`
+        ? `<span class="sub-dot" style="width:${dotSz}px;height:${dotSz}px;font-size:${dotFont}px;background:${s.badgeBg};">${s.sub}</span>`
         : '';
 
-      const svg = `
-        <svg xmlns="http://www.w3.org/2000/svg" width="36" height="42" viewBox="0 0 36 42" style="${opacityStyle}overflow:visible;filter:drop-shadow(0 2px 3px rgba(0,0,0,0.38));">
-          <path d="M17 40 L11 30.5 A14.5 14.5 0 1 1 23 30.5 Z" fill="${s.bg}" stroke="#ffffff" stroke-width="2"/>
-          ${motif}
-          <text x="17" y="24.5" text-anchor="middle" font-size="9.2" font-weight="800" fill="#ffffff" font-family="sans-serif">${s.text}</text>
+      const hasLogo = Boolean(s.logo);
+      const pinClass = hasLogo ? 'gas-pin' : 'gas-pin no-img';
+      const bgColor = hasLogo ? '#ffffff' : s.border;
+
+      const html = `
+        <div class="${pinClass}" style="width:${sz}px;height:${sz}px;border:${borderW}px solid ${s.border};background:${bgColor};--pin-color:${s.border};${opacityStyle}">
+          ${hasLogo ? `<img src="${s.logo}" alt="${s.text}" onerror="this.parentElement.classList.add('no-img');this.parentElement.style.background='${s.border}';" />` : ''}
+          <span class="fallback-txt" style="font-size:${txtFont}px;">${s.text}</span>
           ${subBadge}
-        </svg>`;
+        </div>`;
 
       const icon = L.divIcon({
         className: '',
-        html: svg,
-        iconSize: [36, 42],
-        iconAnchor: [17, 40],
-        popupAnchor: [0, -36]
+        html: html,
+        iconSize: [sz, sz + 7],
+        iconAnchor: [sz / 2, sz + 7],
+        popupAnchor: [0, -(sz + 4)]
       });
       iconCache.set(cacheKey, icon);
       return icon;
@@ -498,10 +561,18 @@
       const bMap = {
         CPC: '中油', TAIYA: '台亞', FPCC: '台塑', NPC: '全國',
         SMILE: '統一精工', FML: '福懋', SANLUNG: '山隆',
-        TAISUGAR: '台糖', BEIJI: '北基', XIOU: '西歐', OTHER: '民營'
+        TAISUGAR: '台糖', BEIJI: '北基', OTHER: '民營'
       };
       const tMap = { DIRECT: '直營', FRANCHISE: '加盟', UNKNOWN: '' };
       return `${bMap[st.brand] || '民營'}${tMap[st.type] || ''}`;
+    }
+
+    function sourceLabel(src) {
+      if (!src) return '公開圖資';
+      if (src.includes('CPC')) return '中油官方';
+      if (src.includes('FTC_OFFICIAL')) return '福懋官網';
+      if (src.includes('TAIYA_OFFICIAL')) return '台亞官網';
+      return 'OSM圖資';
     }
 
     function escapeHtml(str) {
@@ -533,11 +604,11 @@
         const m = L.marker([st.lat, st.lng], { icon: getBrandIcon(st, isUnknownFuel) });
         const f = st.fuels || {};
         const popupHtml = `
-          <div style="min-width:215px;font-size:13px;line-height:1.45;">
+          <div style="min-width:220px;font-size:13px;line-height:1.45;">
             <div style="font-weight:700;font-size:14px;margin-bottom:4px;">${escapeHtml(st.name)}</div>
             <div style="margin-bottom:4px;">
-              <span class="badge" style="background:${style.bg};color:#fff;">${escapeHtml(typeLabel(st))}</span>
-              <span class="badge b-unk">${st.source === 'CPC_6065' ? '中油官方' : 'OSM圖資'}</span>
+              <span class="badge" style="background:${style.border};color:#fff;">${escapeHtml(typeLabel(st))}</span>
+              <span class="badge b-unk">${escapeHtml(sourceLabel(st.source))}</span>
             </div>
             <div style="color:#4b5563;margin-bottom:3px;">${escapeHtml(st.addr || '地址未提供')}</div>
             <div style="color:#4b5563;margin-bottom:6px;">營業：${escapeHtml(st.hours || '未提供')}</div>
@@ -548,8 +619,8 @@
               ${fuelBadge('柴油', f.diesel)}
             </div>
             <div class="popup-actions">
-              <button class="popup-btn view" onclick="openStationInMaps(${i})">Google 地圖檢視</button>
-              <button class="popup-btn nav" onclick="openStationNav(${i})">Google 地圖導航</button>
+              <button type="button" class="popup-btn view" onclick="openStationInMaps(event, ${i})">Google 地圖檢視</button>
+              <button type="button" class="popup-btn nav" onclick="openStationNav(event, ${i})">Google 地圖導航</button>
             </div>
           </div>`;
         m.bindPopup(popupHtml);
@@ -561,18 +632,27 @@
       document.getElementById('station-stats').textContent = `顯示：${count} 站（全台共 ${allStations.length} 站）`;
     }
 
-    window.openStationInMaps = function(idx) {
+    window.openStationInMaps = function(ev, idx) {
+      if (ev) { ev.preventDefault(); ev.stopPropagation(); }
       const st = allStations[idx];
       if (!st) return;
-      if (window.AndroidBridge) window.AndroidBridge.openInGoogleMaps(st.lat, st.lng, st.name || '加油站');
-      else window.open(`https://www.google.com/maps/search/?api=1&query=${st.lat},${st.lng}`, '_blank');
+      if (window.AndroidBridge && typeof window.AndroidBridge.openInGoogleMaps === 'function') {
+        window.AndroidBridge.openInGoogleMaps(st.lat, st.lng, st.name || '加油站', st.addr || '');
+      } else {
+        const q = encodeURIComponent(`${st.name || ''} ${st.addr || `${st.lat},${st.lng}`}`.trim());
+        window.open(`https://www.google.com/maps/search/?api=1&query=${q}`, '_blank');
+      }
     };
 
-    window.openStationNav = function(idx) {
+    window.openStationNav = function(ev, idx) {
+      if (ev) { ev.preventDefault(); ev.stopPropagation(); }
       const st = allStations[idx];
       if (!st) return;
-      if (window.AndroidBridge) window.AndroidBridge.openNavigation(st.lat, st.lng, st.name || '加油站');
-      else window.open(`https://www.google.com/maps/dir/?api=1&destination=${st.lat},${st.lng}`, '_blank');
+      if (window.AndroidBridge && typeof window.AndroidBridge.openNavigation === 'function') {
+        window.AndroidBridge.openNavigation(st.lat, st.lng, st.name || '加油站');
+      } else {
+        window.open(`https://www.google.com/maps/dir/?api=1&destination=${st.lat},${st.lng}`, '_blank');
+      }
     };
 
     window.onStationsLoaded = function(jsonStr) {
@@ -631,7 +711,10 @@
       document.getElementById('btn-exact-alarm').style.display = exact ? 'none' : 'inline-block';
     }
 
-    // 啟動初始化
+    // 初始化 Logo 滑桿數值
+    document.getElementById('logo-size-slider').value = String(logoSize);
+    document.getElementById('logo-size-val').textContent = `${logoSize}px`;
+
     buildFilterUI();
     checkAlarmStatus();
     if (window.AndroidBridge) {

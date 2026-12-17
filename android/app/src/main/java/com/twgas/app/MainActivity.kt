@@ -72,7 +72,7 @@ class MainActivity : AppCompatActivity() {
                     url.startsWith("https://www.cpc.com.tw") ||
                     url.startsWith("https://github.com")
                 ) {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    launchExternalUri(url, preferMapsPackage = url.contains("google.com/maps"))
                     return true
                 }
                 return false
@@ -123,45 +123,60 @@ class MainActivity : AppCompatActivity() {
         throw RuntimeException("重導向次數過多")
     }
 
-    private fun launchApkInstaller(apkFile: File) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
-            runOnUiThread {
+    private fun launchExternalUri(primaryUri: String, fallbackUrl: String = primaryUri, preferMapsPackage: Boolean = true) {
+        runOnUiThread {
+            if (preferMapsPackage) {
+                try {
+                    val mapsIntent = Intent(Intent.ACTION_VIEW, Uri.parse(primaryUri)).apply {
+                        setPackage("com.google.android.apps.maps")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(mapsIntent)
+                    return@runOnUiThread
+                } catch (_: Exception) {
+                    // 未安裝 Google Maps 或 URI 不相容時，改由系統預設開啟網頁版
+                }
+            }
+            try {
+                val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(webIntent)
+            } catch (e: Exception) {
                 webView.evaluateJavascript(
-                    "window.onToast(${JSONObject.quote("請開啟「允許安裝未知應用程式」，返回後再點一次「直接下載並覆蓋更新」即可")});",
+                    "window.onToast(${JSONObject.quote("無法開啟地圖：${e.message}")});",
                     null
                 )
             }
-            val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
-                data = Uri.parse("package:$packageName")
-            }
-            startActivity(intent)
-            return
         }
-
-        val uri = FileProvider.getUriForFile(
-            this,
-            "${BuildConfig.APPLICATION_ID}.fileprovider",
-            apkFile
-        )
-        val installIntent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        startActivity(installIntent)
     }
 
-    private fun openGoogleMapsIntent(primaryUri: String, fallbackWebUrl: String) {
-        try {
-            val mapIntent = Intent(Intent.ACTION_VIEW, Uri.parse(primaryUri)).apply {
-                setPackage("com.google.android.apps.maps")
+    private fun launchApkInstaller(apkFile: File) {
+        runOnUiThread {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+                webView.evaluateJavascript(
+                    "window.onToast(${JSONObject.quote("請開啟「允許安裝未知應用程式」，返回後再點一次「直接下載並覆蓋更新」")});",
+                    null
+                )
+                val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                    data = Uri.parse("package:$packageName")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(intent)
+                return@runOnUiThread
             }
-            if (mapIntent.resolveActivity(packageManager) != null) {
-                startActivity(mapIntent)
-                return
+
+            val uri = FileProvider.getUriForFile(
+                this,
+                "${BuildConfig.APPLICATION_ID}.fileprovider",
+                apkFile
+            )
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-        } catch (_: Exception) {
+            startActivity(installIntent)
         }
-        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fallbackWebUrl)))
     }
 
     inner class AndroidBridge {
@@ -336,7 +351,7 @@ class MainActivity : AppCompatActivity() {
                     runOnUiThread {
                         webView.evaluateJavascript("window.onUpdateProgress(-1, ${JSONObject.quote(msg)});", null)
                     }
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)))
+                    launchExternalUri(apkUrl, preferMapsPackage = false)
                 }
             }
         }
@@ -364,27 +379,34 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun openExactAlarmSettings() {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-                    data = Uri.parse("package:$packageName")
+            runOnUiThread {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                        data = Uri.parse("package:$packageName")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(intent)
                 }
-                startActivity(intent)
             }
         }
 
         @JavascriptInterface
-        fun openInGoogleMaps(lat: Double, lng: Double, name: String) {
-            val encodedName = Uri.encode(name)
-            val geoUri = "geo:$lat,$lng?q=$lat,$lng($encodedName)"
-            val webUrl = "https://www.google.com/maps/search/?api=1&query=$lat,$lng"
-            openGoogleMapsIntent(geoUri, webUrl)
+        fun openInGoogleMaps(lat: Double, lng: Double, name: String, addr: String) {
+            // 優先用「站名 + 官方地址」開啟 Google Maps 官方地標卡（直接看到 Google 最新營業時間、評論、街景與精確位置）
+            val queryText = when {
+                name.isNotBlank() && addr.isNotBlank() -> "$name $addr"
+                name.isNotBlank() -> "$name $lat,$lng"
+                else -> "$lat,$lng"
+            }
+            val url = "https://www.google.com/maps/search/?api=1&query=${Uri.encode(queryText)}"
+            launchExternalUri(primaryUri = url, fallbackUrl = url, preferMapsPackage = true)
         }
 
         @JavascriptInterface
         fun openNavigation(lat: Double, lng: Double, name: String) {
             val navUri = "google.navigation:q=$lat,$lng"
             val webUrl = "https://www.google.com/maps/dir/?api=1&destination=$lat,$lng"
-            openGoogleMapsIntent(navUri, webUrl)
+            launchExternalUri(primaryUri = navUri, fallbackUrl = webUrl, preferMapsPackage = true)
         }
     }
 }

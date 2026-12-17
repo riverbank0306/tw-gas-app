@@ -4,8 +4,11 @@ on:
   push:
     paths:
       - 'android/**'
+      - 'docs/logos/**'
+      - 'scripts/fetch_logos.py'
       - '.github/workflows/build-apk.yml'
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: write
@@ -16,16 +19,28 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: main
 
       - name: Decode Fixed Release Keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
           if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "::error::尚未設定 KEYSTORE_BASE64 Secret！請先執行「1. Generate Signing Keystore (Run Once)」並將 KEYSTORE_BASE64.txt 內容新增到 Settings -> Secrets and variables -> Actions，才能啟用免刪重裝的固定簽章更新。"
+            echo "::error::尚未設定 KEYSTORE_BASE64 Secret！"
             exit 1
           fi
           echo "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > android/app/release.jks
+
+      - name: Setup Python for official brand logos
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Bundle official brand logos into APK assets
+        run: |
+          pip install requests beautifulsoup4
+          python scripts/fetch_logos.py --target android/app/src/main/assets/www/logos --prefer-dir docs/logos
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -63,7 +78,7 @@ jobs:
           else
             gh release create "$TAG" "$APK_FILE" \
               --title "台灣油價與加油站 ${TAG}" \
-              --notes "固定金鑰簽章版本（Build #${{ github.run_number }}）。支援 App 內直接下載覆蓋更新，無須刪除重裝。"
+              --notes "固定金鑰簽章版本（Build #${{ github.run_number }}）。"
           fi
 
       - name: Upload APK Artifact (Backup)

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.TwGasApp" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="colorPrimary">#0F4C81</item>
+        <item name="colorPrimaryDark">#0A355C</item>
+        <item name="colorAccent">#FFC107</item>
+        <item name="android:statusBarColor">#0A355C</item>
+    </style>
+</resources>

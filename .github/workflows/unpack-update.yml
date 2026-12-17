@@ -1,0 +1,77 @@
+name: 4. Phone Auto-Unpack Update ZIP
+
+on:
+  push:
+    paths:
+      - 'updates/*.zip'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Unpack newest ZIP in updates/ (excluding .github/workflows)
+        run: |
+          python3 - << 'EOF'
+          import glob, os, shutil, zipfile
+
+          zips = sorted(glob.glob("updates/*.zip"), key=os.path.getmtime)
+          if not zips:
+              print("No ZIP files found in updates/.")
+              raise SystemExit(0)
+
+          latest_zip = zips[-1]
+          print(f"Extracting {latest_zip} ...")
+          extracted = 0
+          with zipfile.ZipFile(latest_zip, "r") as zf:
+              for member in zf.infolist():
+                  if member.is_dir():
+                      continue
+                  norm = os.path.normpath(member.filename).lstrip("/")
+                  if norm.startswith("..") or norm.startswith(".github/workflows") or norm.startswith(".git/"):
+                      print(f"Skipped protected path: {norm}")
+                      continue
+                  parent = os.path.dirname(norm)
+                  if parent:
+                      os.makedirs(parent, exist_ok=True)
+                  with zf.open(member, "r") as src, open(norm, "wb") as dst:
+                      shutil.copyfileobj(src, dst)
+                  extracted += 1
+
+          for zp in zips:
+              os.remove(zp)
+          print(f"Extracted {extracted} files and cleaned up updates/*.zip")
+          EOF
+
+      - name: Commit unpacked changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --staged --quiet; then
+            echo "No changes after unpacking."
+          else
+            git commit -m "chore: auto-unpack update zip from mobile"
+            git push
+          fi
+
+  update_stations:
+    needs: unpack
+    uses: ./.github/workflows/update-stations.yml
+    permissions:
+      contents: write
+
+  build_apk:
+    needs: update_stations
+    uses: ./.github/workflows/build-apk.yml
+    secrets: inherit
+    permissions:
+      contents: write

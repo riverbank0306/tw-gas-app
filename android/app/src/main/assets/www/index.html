@@ -25,7 +25,7 @@
     .page.active { display: block; }
     #page-prices { padding: 14px; overflow-y: auto; }
     .card { background: var(--card); border-radius: 12px; padding: 14px; margin-bottom: 12px; box-shadow: 0 1px 4px rgba(0,0,0,0.06); border: 1px solid var(--border); }
-    .card-title { font-size: 15px; font-weight: 700; margin: 0 0 10px 0; display: flex; justify-content: space-between; align-items: center; }
+    .card-title { font-size: 15px; font-weight: 700; margin: 0 0 10px 0; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
     .sub { font-size: 12px; color: var(--muted); font-weight: 400; }
     .news-banner { background: #fffbeb; border: 1px solid #f59e0b; border-left: 5px solid #d97706; }
     .news-title { font-size: 14px; font-weight: 700; color: #92400e; line-height: 1.45; margin-bottom: 6px; }
@@ -51,11 +51,17 @@
     .chip { flex-shrink: 0; border: 1px solid #cbd5e1; background: #fff; color: #334155; border-radius: 16px; padding: 5px 11px; font-size: 12px; font-weight: 600; cursor: pointer; }
     .chip.active { background: var(--primary); color: #fff; border-color: var(--primary); }
     .chip.fuel.active { background: #047857; border-color: #047857; }
-    .map-meta { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--muted); padding-top: 2px; }
-    .map-meta label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+    .map-meta { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--muted); padding-top: 2px; gap: 8px; }
+    .map-meta label { display: flex; align-items: center; gap: 4px; cursor: pointer; flex-shrink: 0; }
     #map-wrap { flex: 1; position: relative; }
     #map { width: 100%; height: 100%; }
-    .locate-btn { position: absolute; right: 12px; bottom: 20px; z-index: 600; background: #fff; border: 1px solid #cbd5e1; border-radius: 50%; width: 44px; height: 44px; font-size: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.2); cursor: pointer; }
+    .locate-btn { position: absolute; right: 12px; bottom: 20px; z-index: 600; background: #fff; border: 1px solid #cbd5e1; border-radius: 50%; width: 44px; height: 44px; font-size: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.22); cursor: pointer; }
+
+    /* 站點彈窗雙按鈕 */
+    .popup-actions { display: flex; gap: 6px; margin-top: 8px; }
+    .popup-btn { flex: 1; padding: 7px 6px; border: none; border-radius: 6px; font-size: 12px; font-weight: 700; cursor: pointer; text-align: center; }
+    .popup-btn.view { background: #e0f2fe; color: #0369a1; border: 1px solid #7dd3fc; }
+    .popup-btn.nav { background: #0f4c81; color: #fff; }
 
     nav { display: flex; background: #fff; border-top: 1px solid var(--border); flex-shrink: 0; }
     nav button { flex: 1; border: none; background: none; padding: 10px 0; font-size: 13px; font-weight: 700; color: var(--muted); cursor: pointer; }
@@ -76,7 +82,6 @@
   <main>
     <!-- 分頁 1：首頁油價 -->
     <section id="page-prices" class="page active">
-      <!-- 發現新版本橫幅（有新版時自動顯示） -->
       <div id="update-card" class="card update-banner" style="display:none;">
         <div class="card-title">
           <span style="color:#065f46;">發現 App 新版本</span>
@@ -154,7 +159,7 @@
           <span id="station-stats">載入站點中...</span>
           <label>
             <input type="checkbox" id="chk-include-unknown" onchange="renderMarkers()" />
-            含未標示油品站(灰點)
+            含未標示油品站
           </label>
         </div>
       </div>
@@ -180,11 +185,15 @@
       { id: 'CPC_DIRECT', label: '中油直營' },
       { id: 'CPC_FRANCHISE', label: '中油加盟' },
       { id: 'TAIYA_DIRECT', label: '台亞直營' },
-      { id: 'NPC', label: '全國' },
+      { id: 'TAIYA_FRANCHISE', label: '台亞加盟' },
+      { id: 'FPCC', label: '台塑加盟' },
       { id: 'SMILE', label: '統一精工' },
       { id: 'FML', label: '福懋' },
+      { id: 'NPC', label: '全國' },
       { id: 'SANLUNG', label: '山隆' },
       { id: 'TAISUGAR', label: '台糖' },
+      { id: 'BEIJI', label: '北基' },
+      { id: 'XIOU', label: '西歐' },
       { id: 'OTHER', label: '其他民營' }
     ];
 
@@ -196,6 +205,24 @@
       { id: 'diesel', label: '超級柴油' }
     ];
 
+    // 各品牌專屬視覺樣式與向量 Logo 配置
+    const BRAND_STYLES = {
+      CPC_DIRECT:      { bg: '#005BAC', accent: '#E60012', text: '中油', sub: '直', shape: 'cpc' },
+      CPC_FRANCHISE:   { bg: '#2563EB', accent: '#93C5FD', text: '中油', sub: '加', shape: 'cpc' },
+      TAIYA_DIRECT:    { bg: '#004EA2', accent: '#EF4444', text: '台亞', sub: '直', shape: 'taiya' },
+      TAIYA_FRANCHISE: { bg: '#B91C1C', accent: '#60A5FA', text: '台亞', sub: '加', shape: 'taiya' },
+      FPCC:            { bg: '#1D4ED8', accent: '#F87171', text: '台塑', sub: '加', shape: 'taiya' },
+      SMILE:           { bg: '#F97316', accent: '#16A34A', text: '統一', sub: '',   shape: 'smile' },
+      FML:             { bg: '#008C45', accent: '#A7F3D0', text: '福懋', sub: '',   shape: 'fml' },
+      NPC:             { bg: '#DC2626', accent: '#FACC15', text: '全國', sub: '',   shape: 'npc' },
+      SANLUNG:         { bg: '#1E3A8A', accent: '#EF4444', text: '山隆', sub: '',   shape: 'sanlung' },
+      TAISUGAR:        { bg: '#0284C7', accent: '#22C55E', text: '台糖', sub: '',   shape: 'leaf' },
+      BEIJI:           { bg: '#0F766E', accent: '#FDE047', text: '北基', sub: '',   shape: 'default' },
+      XIOU:            { bg: '#6D28D9', accent: '#FBBF24', text: '西歐', sub: '',   shape: 'default' },
+      OTHER:           { bg: '#475569', accent: '#CBD5E1', text: '油站', sub: '',   shape: 'default' }
+    };
+
+    const iconCache = new Map();
     let selectedBrands = new Set(['ALL']);
     let selectedFuel = 'ALL';
     let allStations = [];
@@ -257,7 +284,10 @@
         document.getElementById('cpc-95').innerHTML = fmtPrice(cpc.g95);
         document.getElementById('cpc-98').innerHTML = fmtPrice(cpc.g98);
         document.getElementById('cpc-d').innerHTML = fmtPrice(cpc.diesel);
-        document.getElementById('cpc-date').textContent = cpc.effectiveDate ? `生效：${cpc.effectiveDate}` : (cpc.error || '官方即時');
+        const cpcMeta = [];
+        if (cpc.effectiveDate) cpcMeta.push(`生效：${cpc.effectiveDate}`);
+        if (cpc.source) cpcMeta.push(cpc.source);
+        document.getElementById('cpc-date').textContent = cpcMeta.length ? cpcMeta.join('｜') : (cpc.openDataError || '官方即時');
 
         document.getElementById('fpcc-92').innerHTML = fmtPrice(fpcc.g92);
         document.getElementById('fpcc-95').innerHTML = fmtPrice(fpcc.g95);
@@ -292,9 +322,7 @@
           if (res.error) showToast(res.error);
           else showToast(`目前已是最新版本（v${res.currentVersion}）`);
         }
-      } catch (e) {
-        if (window._manualCheck) showToast('解析版本資訊失敗');
-      }
+      } catch (e) {}
     };
 
     window.onUpdateProgress = function(pct, msg) {
@@ -361,31 +389,103 @@
     function initMapIfNeeded() {
       if (map) return;
       map = L.map('map').setView([23.9738, 120.9820], 8);
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+
+      // Google 地圖繁體中文街道圖（預設）、衛星混合圖、以及 OpenStreetMap 備援圖層
+      const googleRoad = L.tileLayer('https://mt{s}.google.com/vt/lyrs=m&hl=zh-TW&x={x}&y={y}&z={z}', {
+        maxZoom: 20,
+        subdomains: ['0', '1', '2', '3'],
+        attribution: '&copy; Google Maps'
+      });
+      const googleHybrid = L.tileLayer('https://mt{s}.google.com/vt/lyrs=y&hl=zh-TW&x={x}&y={y}&z={z}', {
+        maxZoom: 20,
+        subdomains: ['0', '1', '2', '3'],
+        attribution: '&copy; Google Maps'
+      });
+      const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19,
         attribution: '&copy; OpenStreetMap'
-      }).addTo(map);
-      clusterGroup = L.markerClusterGroup({ chunkedLoading: true, maxClusterRadius: 50 });
+      });
+
+      googleRoad.addTo(map);
+      L.control.layers(
+        {
+          'Google 街道圖': googleRoad,
+          'Google 衛星混合': googleHybrid,
+          'OpenStreetMap 備援': osmLayer
+        },
+        null,
+        { position: 'topright' }
+      ).addTo(map);
+
+      clusterGroup = L.markerClusterGroup({ chunkedLoading: true, maxClusterRadius: 48 });
       map.addLayer(clusterGroup);
+    }
+
+    function getBrandStyleKey(st) {
+      if (st.brand === 'CPC') return st.type === 'DIRECT' ? 'CPC_DIRECT' : 'CPC_FRANCHISE';
+      if (st.brand === 'TAIYA') return st.type === 'FRANCHISE' ? 'TAIYA_FRANCHISE' : 'TAIYA_DIRECT';
+      return BRAND_STYLES[st.brand] ? st.brand : 'OTHER';
+    }
+
+    function getBrandIcon(st, isUnknownFuel) {
+      const styleKey = getBrandStyleKey(st);
+      const cacheKey = `${styleKey}_${isUnknownFuel ? 'u' : 'k'}`;
+      if (iconCache.has(cacheKey)) return iconCache.get(cacheKey);
+
+      const s = BRAND_STYLES[styleKey] || BRAND_STYLES.OTHER;
+      const opacityStyle = isUnknownFuel ? 'opacity:0.58;filter:grayscale(55%);' : '';
+
+      // 依各品牌特徵繪製上方小徽章圖騰
+      let motif = '';
+      if (s.shape === 'cpc') {
+        motif = `<circle cx="17" cy="9.5" r="4.2" fill="#fff"/><path d="M17 6.2 C18.8 8.3 18.8 10.7 17 12.6 C15.2 10.7 15.2 8.3 17 6.2 Z" fill="${s.accent}"/>`;
+      } else if (s.shape === 'taiya') {
+        motif = `<path d="M10 11 Q17 5.5 24 11 Q17 9 10 11 Z" fill="${s.accent}"/><circle cx="17" cy="8.5" r="2" fill="#fff"/>`;
+      } else if (s.shape === 'smile') {
+        motif = `<circle cx="14.5" cy="8.2" r="1.2" fill="#fff"/><circle cx="19.5" cy="8.2" r="1.2" fill="#fff"/><path d="M13 10.8 Q17 14 21 10.8" fill="none" stroke="${s.accent}" stroke-width="2" stroke-linecap="round"/>`;
+      } else if (s.shape === 'fml') {
+        motif = `<polygon points="17,5.5 22,9.5 17,13.5 12,9.5" fill="#fff"/><polygon points="17,7.4 19.6,9.5 17,11.6 14.4,9.5" fill="${s.bg}"/>`;
+      } else if (s.shape === 'npc') {
+        motif = `<circle cx="17" cy="9.5" r="4" fill="${s.accent}"/><circle cx="17" cy="9.5" r="1.8" fill="${s.bg}"/>`;
+      } else if (s.shape === 'sanlung') {
+        motif = `<polygon points="11.5,12.5 15.5,6.5 19.5,12.5" fill="#fff"/><polygon points="16,12.5 19.5,7.8 23,12.5" fill="${s.accent}"/>`;
+      } else if (s.shape === 'leaf') {
+        motif = `<path d="M12.5 12 Q17 5.5 21.5 7.5 Q20 13 12.5 12 Z" fill="${s.accent}"/>`;
+      } else {
+        motif = `<rect x="13.5" y="6.2" width="7" height="6.8" rx="1.2" fill="#fff"/>`;
+      }
+
+      const subBadge = s.sub
+        ? `<circle cx="29" cy="7" r="5.5" fill="${s.accent}" stroke="#fff" stroke-width="1.2"/><text x="29" y="10" text-anchor="middle" font-size="7.5" font-weight="800" fill="#fff">${s.sub}</text>`
+        : '';
+
+      const svg = `
+        <svg xmlns="http://www.w3.org/2000/svg" width="36" height="42" viewBox="0 0 36 42" style="${opacityStyle}overflow:visible;filter:drop-shadow(0 2px 3px rgba(0,0,0,0.38));">
+          <path d="M17 40 L11 30.5 A14.5 14.5 0 1 1 23 30.5 Z" fill="${s.bg}" stroke="#ffffff" stroke-width="2"/>
+          ${motif}
+          <text x="17" y="24.5" text-anchor="middle" font-size="9.2" font-weight="800" fill="#ffffff" font-family="sans-serif">${s.text}</text>
+          ${subBadge}
+        </svg>`;
+
+      const icon = L.divIcon({
+        className: '',
+        html: svg,
+        iconSize: [36, 42],
+        iconAnchor: [17, 40],
+        popupAnchor: [0, -36]
+      });
+      iconCache.set(cacheKey, icon);
+      return icon;
     }
 
     function matchBrand(st) {
       if (selectedBrands.has('ALL')) return true;
       if (selectedBrands.has('CPC_DIRECT') && st.brand === 'CPC' && st.type === 'DIRECT') return true;
       if (selectedBrands.has('CPC_FRANCHISE') && st.brand === 'CPC' && st.type !== 'DIRECT') return true;
-      if (selectedBrands.has('TAIYA_DIRECT') && st.brand === 'TAIYA') return true;
+      if (selectedBrands.has('TAIYA_DIRECT') && st.brand === 'TAIYA' && st.type !== 'FRANCHISE') return true;
+      if (selectedBrands.has('TAIYA_FRANCHISE') && st.brand === 'TAIYA' && st.type === 'FRANCHISE') return true;
       if (selectedBrands.has(st.brand)) return true;
       return false;
-    }
-
-    function brandColor(st, isUnknownFuel) {
-      if (isUnknownFuel) return '#9ca3af';
-      if (st.brand === 'CPC') return st.type === 'DIRECT' ? '#0f4c81' : '#3b82f6';
-      if (st.brand === 'TAIYA') return '#dc2626';
-      if (st.brand === 'NPC') return '#ea580c';
-      if (st.brand === 'SMILE') return '#16a34a';
-      if (st.brand === 'FML') return '#7c3aed';
-      return '#475569';
     }
 
     function fuelBadge(label, val) {
@@ -395,9 +495,17 @@
     }
 
     function typeLabel(st) {
-      const bMap = { CPC:'中油', TAIYA:'台亞', NPC:'全國', SMILE:'統一精工', FML:'福懋', SANLUNG:'山隆', TAISUGAR:'台糖', BEIJI:'北基', XIOU:'西歐', OTHER:'民營' };
-      const tMap = { DIRECT:'直營', FRANCHISE:'加盟', UNKNOWN:'' };
-      return `${bMap[st.brand] || '其他'}${tMap[st.type] || ''}`;
+      const bMap = {
+        CPC: '中油', TAIYA: '台亞', FPCC: '台塑', NPC: '全國',
+        SMILE: '統一精工', FML: '福懋', SANLUNG: '山隆',
+        TAISUGAR: '台糖', BEIJI: '北基', XIOU: '西歐', OTHER: '民營'
+      };
+      const tMap = { DIRECT: '直營', FRANCHISE: '加盟', UNKNOWN: '' };
+      return `${bMap[st.brand] || '民營'}${tMap[st.type] || ''}`;
+    }
+
+    function escapeHtml(str) {
+      return String(str || '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
     }
 
     function renderMarkers() {
@@ -407,7 +515,8 @@
       let count = 0;
 
       const markers = [];
-      for (const st of allStations) {
+      for (let i = 0; i < allStations.length; i++) {
+        const st = allStations[i];
         if (!matchBrand(st)) continue;
 
         let isUnknownFuel = false;
@@ -420,32 +529,28 @@
           }
         }
 
-        const color = brandColor(st, isUnknownFuel);
-        const icon = L.divIcon({
-          className: '',
-          html: `<div style="width:14px;height:14px;border-radius:50%;background:${color};border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,0.45);"></div>`,
-          iconSize: [14, 14],
-          iconAnchor: [7, 7]
-        });
-
-        const m = L.marker([st.lat, st.lng], { icon });
+        const style = BRAND_STYLES[getBrandStyleKey(st)] || BRAND_STYLES.OTHER;
+        const m = L.marker([st.lat, st.lng], { icon: getBrandIcon(st, isUnknownFuel) });
         const f = st.fuels || {};
         const popupHtml = `
-          <div style="min-width:200px;font-size:13px;line-height:1.45;">
-            <div style="font-weight:700;font-size:14px;margin-bottom:4px;">${st.name}</div>
-            <div style="margin-bottom:4px;"><span class="badge" style="background:${color};color:#fff;">${typeLabel(st)}</span></div>
-            <div style="color:#4b5563;margin-bottom:4px;">${st.addr || ''}</div>
-            <div style="color:#4b5563;margin-bottom:6px;">營業：${st.hours || '未提供'}</div>
-            <div style="margin-bottom:8px;">
+          <div style="min-width:215px;font-size:13px;line-height:1.45;">
+            <div style="font-weight:700;font-size:14px;margin-bottom:4px;">${escapeHtml(st.name)}</div>
+            <div style="margin-bottom:4px;">
+              <span class="badge" style="background:${style.bg};color:#fff;">${escapeHtml(typeLabel(st))}</span>
+              <span class="badge b-unk">${st.source === 'CPC_6065' ? '中油官方' : 'OSM圖資'}</span>
+            </div>
+            <div style="color:#4b5563;margin-bottom:3px;">${escapeHtml(st.addr || '地址未提供')}</div>
+            <div style="color:#4b5563;margin-bottom:6px;">營業：${escapeHtml(st.hours || '未提供')}</div>
+            <div style="margin-bottom:6px;">
               ${fuelBadge('92', f.g92)}
               ${fuelBadge('95', f.g95)}
               ${fuelBadge('98', f.g98)}
               ${fuelBadge('柴油', f.diesel)}
             </div>
-            <button onclick="goNav(${st.lat},${st.lng},'${(st.name||'').replace(/'/g, '')}')"
-              style="width:100%;padding:7px;background:#0f4c81;color:#fff;border:none;border-radius:6px;font-weight:700;cursor:pointer;">
-              Google 地圖導航
-            </button>
+            <div class="popup-actions">
+              <button class="popup-btn view" onclick="openStationInMaps(${i})">Google 地圖檢視</button>
+              <button class="popup-btn nav" onclick="openStationNav(${i})">Google 地圖導航</button>
+            </div>
           </div>`;
         m.bindPopup(popupHtml);
         markers.push(m);
@@ -453,12 +558,21 @@
       }
 
       clusterGroup.addLayers(markers);
-      document.getElementById('station-stats').textContent = `符合條件：${count} 站（總計 ${allStations.length} 站）`;
+      document.getElementById('station-stats').textContent = `顯示：${count} 站（全台共 ${allStations.length} 站）`;
     }
 
-    window.goNav = function(lat, lng, name) {
-      if (window.AndroidBridge) window.AndroidBridge.openNavigation(lat, lng, name);
-      else window.open(`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`, '_blank');
+    window.openStationInMaps = function(idx) {
+      const st = allStations[idx];
+      if (!st) return;
+      if (window.AndroidBridge) window.AndroidBridge.openInGoogleMaps(st.lat, st.lng, st.name || '加油站');
+      else window.open(`https://www.google.com/maps/search/?api=1&query=${st.lat},${st.lng}`, '_blank');
+    };
+
+    window.openStationNav = function(idx) {
+      const st = allStations[idx];
+      if (!st) return;
+      if (window.AndroidBridge) window.AndroidBridge.openNavigation(st.lat, st.lng, st.name || '加油站');
+      else window.open(`https://www.google.com/maps/dir/?api=1&destination=${st.lat},${st.lng}`, '_blank');
     };
 
     window.onStationsLoaded = function(jsonStr) {
@@ -482,7 +596,7 @@
       navigator.geolocation.getCurrentPosition(
         pos => {
           const { latitude, longitude } = pos.coords;
-          map.setView([latitude, longitude], 14);
+          map.setView([latitude, longitude], 15);
           if (userMarker) map.removeLayer(userMarker);
           userMarker = L.circleMarker([latitude, longitude], {
             radius: 8, color: '#fff', weight: 2, fillColor: '#2563eb', fillOpacity: 1

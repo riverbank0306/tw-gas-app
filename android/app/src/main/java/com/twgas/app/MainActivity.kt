@@ -67,6 +67,7 @@ class MainActivity : AppCompatActivity() {
             ): Boolean {
                 val url = request?.url?.toString() ?: return false
                 if (url.startsWith("geo:") ||
+                    url.startsWith("google.navigation:") ||
                     url.startsWith("https://www.google.com/maps") ||
                     url.startsWith("https://www.cpc.com.tw") ||
                     url.startsWith("https://github.com")
@@ -126,7 +127,7 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
             runOnUiThread {
                 webView.evaluateJavascript(
-                    "window.onToast(${JSONObject.quote("請開啟「允許安裝未知應用程式」，返回後再點一次「直接下載更新」即可覆蓋安裝")});",
+                    "window.onToast(${JSONObject.quote("請開啟「允許安裝未知應用程式」，返回後再點一次「直接下載並覆蓋更新」即可")});",
                     null
                 )
             }
@@ -147,6 +148,20 @@ class MainActivity : AppCompatActivity() {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         startActivity(installIntent)
+    }
+
+    private fun openGoogleMapsIntent(primaryUri: String, fallbackWebUrl: String) {
+        try {
+            val mapIntent = Intent(Intent.ACTION_VIEW, Uri.parse(primaryUri)).apply {
+                setPackage("com.google.android.apps.maps")
+            }
+            if (mapIntent.resolveActivity(packageManager) != null) {
+                startActivity(mapIntent)
+                return
+            }
+        } catch (_: Exception) {
+        }
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fallbackWebUrl)))
     }
 
     inner class AndroidBridge {
@@ -358,9 +373,18 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun openInGoogleMaps(lat: Double, lng: Double, name: String) {
+            val encodedName = Uri.encode(name)
+            val geoUri = "geo:$lat,$lng?q=$lat,$lng($encodedName)"
+            val webUrl = "https://www.google.com/maps/search/?api=1&query=$lat,$lng"
+            openGoogleMapsIntent(geoUri, webUrl)
+        }
+
+        @JavascriptInterface
         fun openNavigation(lat: Double, lng: Double, name: String) {
-            val uri = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$lat,$lng")
-            startActivity(Intent(Intent.ACTION_VIEW, uri))
+            val navUri = "google.navigation:q=$lat,$lng"
+            val webUrl = "https://www.google.com/maps/dir/?api=1&destination=$lat,$lng"
+            openGoogleMapsIntent(navUri, webUrl)
         }
     }
 }

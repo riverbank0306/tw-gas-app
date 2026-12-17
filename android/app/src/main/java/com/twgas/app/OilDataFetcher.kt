@@ -3,6 +3,7 @@ package com.twgas.app
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -12,13 +13,152 @@ object OilDataFetcher {
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 
     private fun httpGet(urlStr: String): String {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 15000
-            readTimeout = 15000
-            setRequestProperty("User-Agent", UA)
+        var current = urlStr
+        for (i in 0 until 5) {
+            val conn = (URL(current).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                instanceFollowRedirects = false
+                connectTimeout = 15000
+                readTimeout = 15000
+                setRequestProperty("User-Agent", UA)
+                setRequestProperty("Accept", "application/json, text/plain, */*")
+            }
+            val code = conn.responseCode
+            if (code in listOf(301, 302, 303, 307, 308)) {
+                val loc = conn.getHeaderField("Location") ?: break
+                conn.disconnect()
+                current = URL(URL(current), loc).toString()
+            } else {
+                val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                conn.disconnect()
+                return text
+            }
         }
-        return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        throw RuntimeException("連線失敗")
+    }
+
+    private fun extractCompanyPricesFromMoeaea(doc: Document, companyKeyword: String, excludeKeyword: String, target: JSONObject) {
+        val priceRegex = Regex("""\b\d{2}\.\d{1,2}\b""")
+        val tables = doc.select("table")
+
+        // 策略 A：橫列為公司（一列含 92/95/98/柴油 4 個價格）
+        for (table in tables) {
+            val tText = table.text()
+            if (tText.contains(companyKeyword) && tText.contains("92")) {
+                val rows = table.select("tr")
+                for (row in rows) {
+                    if (row.select("tr").size > 1) continue
+                    val rText = row.text()
+                    if (rText.contains(companyKeyword) && !rText.contains(excludeKeyword)) {
+                        val nums = priceRegex.findAll(rText).map { it.value }.toList()
+                        if (nums.size >= 4) {
+                            target.put("g92", nums[0])
+                            target.put("g95", nums[1])
+                            target.put("g98", nums[2])
+                            target.put("diesel", nums[3])
+                            return
+                        }
+                    }
+                }
+            }
+        }
+
+        // 策略 B：縱欄為公司、橫列為油品（92 / 95 / 98 / 柴油）
+        for (table in tables) {
+            val rows = table.select("tr")
+            var colIdx = -1
+            for (row in rows) {
+                val cells = row.select("th, td")
+                cells.forEachIndexed { idx, cell ->
+                    if (cell.text().contains(companyKeyword)) colIdx = idx
+                }
+                if (colIdx >= 0) break
+            }
+            if (colIdx >= 0) {
+                for (row in rows) {
+                    val cells = row.select("th, td")
+                    if (cells.size > colIdx) {
+                        val label = row.text()
+                        val valNum = priceRegex.find(cells[colIdx].text())?.value ?: continue
+                        when {
+                            label.contains("92") && !target.has("g92") -> target.put("g92", valNum)
+                            label.contains("95") && !target.has("g95") -> target.put("g95", valNum)
+                            label.contains("98") && !target.has("g98") -> target.put("g98", valNum)
+                            label.contains("柴油") && !target.has("diesel") -> target.put("diesel", valNum)
+                        }
+                    }
+                }
+                if (target.has("g92")) return
+            }
+        }
+
+        // 策略 C：純文字關鍵字區塊比對
+        val fullText = doc.text()
+        val section = Regex("""${Regex.escape(companyKeyword)}[\s\S]{0,180}""").find(fullText)?.value ?: ""
+        val nums = priceRegex.findAll(section).map { it.value }.toList()
+        if (nums.size >= 4) {
+            target.put("g92", nums[0])
+            target.put("g95", nums[1])
+            target.put("g98", nums[2])
+            target.put("diesel", nums[3])
+        }
+    }
+
+    private fun parseCpcOpenData(rawText: String, cpc: JSONObject) {
+        val trimmed = rawText.trimStart('\uFEFF').trim()
+        val arr: JSONArray = when {
+            trimmed.startsWith("[") -> JSONArray(trimmed)
+            trimmed.startsWith("{") -> {
+                val root = JSONObject(trimmed)
+                var found: JSONArray? = null
+                val keys = root.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = root.opt(k)
+                    if (v is JSONArray) {
+                        found = v
+                        break
+                    }
+                }
+                found ?: JSONArray()
+            }
+            else -> JSONArray()
+        }
+
+        var effectiveDate = ""
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            var name = ""
+            var price = ""
+            var dt = ""
+
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val kl = k.lowercase()
+                val v = obj.optString(k, "").trim()
+                if (v.isBlank()) continue
+
+                if (name.isBlank() && (k.contains("名稱") || k.contains("品名") || kl.contains("prodname") || kl == "name")) {
+                    name = v
+                } else if (price.isBlank() && (k.contains("牌價") || k.contains("價格") || kl.contains("price")) && Regex("""^\d{2}(\.\d+)?$""").matches(v)) {
+                    price = v
+                } else if (dt.isBlank() && (k.contains("生效") || k.contains("時間") || k.contains("日期") || kl.contains("update") || kl.contains("date"))) {
+                    dt = v
+                }
+            }
+
+            if (dt.isNotBlank() && effectiveDate.isBlank()) effectiveDate = dt
+            if (name.isBlank() || price.isBlank()) continue
+
+            when {
+                name.contains("92") -> cpc.put("g92", price)
+                name.contains("95") -> cpc.put("g95", price)
+                name.contains("98") -> cpc.put("g98", price)
+                name.contains("柴油") -> cpc.put("diesel", price)
+            }
+        }
+        if (effectiveDate.isNotBlank()) cpc.put("effectiveDate", effectiveDate)
     }
 
     fun fetchAllAsJson(): JSONObject {
@@ -27,64 +167,49 @@ object OilDataFetcher {
         val fpcc = JSONObject()
         val news = JSONObject()
 
-        // 1. 台灣中油官方六大油品牌價 OpenData JSON
+        // 1. 優先讀取台灣中油 OpenData JSON
         try {
             val raw = httpGet("https://vipmbr.cpc.com.tw/opendata/sixtypeoillistprice")
-            val arr = JSONArray(raw)
-            var effectiveDate = ""
-            for (i in 0 until arr.length()) {
-                val obj = arr.getJSONObject(i)
-                val name = obj.optString("產品名稱", obj.optString("ProdName", ""))
-                val price = obj.optString("參考牌價", obj.optString("Price", ""))
-                val dt = obj.optString("牌價生效時間", obj.optString("PriceUpdate", ""))
-                if (dt.isNotBlank() && effectiveDate.isBlank()) effectiveDate = dt
-
-                when {
-                    name.contains("92無鉛") -> cpc.put("g92", price)
-                    name.contains("95無鉛") -> cpc.put("g95", price)
-                    name.contains("98無鉛") -> cpc.put("g98", price)
-                    name.contains("超級柴油") -> cpc.put("diesel", price)
-                }
+            parseCpcOpenData(raw, cpc)
+            if (cpc.has("g92")) {
+                cpc.put("source", "台灣中油 OpenData")
             }
-            cpc.put("effectiveDate", effectiveDate)
         } catch (e: Exception) {
-            cpc.put("error", e.message ?: "中油資料讀取失敗")
+            cpc.put("openDataError", e.message ?: "中油 OpenData 連線異常")
         }
 
-        // 2. 經濟部能源署首頁（台塑石化對照油價）
+        // 2. 讀取經濟部能源署首頁（取得台塑石化牌價，並同步作為中油備援確保必有資料）
         try {
             val doc = Jsoup.connect("https://www2.moeaea.gov.tw/oil111/")
                 .userAgent(UA)
                 .timeout(15000)
                 .get()
-            val fullText = doc.text()
-            val tables = doc.select("table")
-            for (table in tables) {
-                val tText = table.text()
-                if (tText.contains("台塑") && tText.contains("92")) {
-                    val rows = table.select("tr")
-                    for (row in rows) {
-                        val rText = row.text()
-                        if (rText.contains("台塑")) {
-                            val nums = Regex("""\d{2}\.\d""").findAll(rText).map { it.value }.toList()
-                            if (nums.size >= 4) {
-                                fpcc.put("g92", nums[0])
-                                fpcc.put("g95", nums[1])
-                                fpcc.put("g98", nums[2])
-                                fpcc.put("diesel", nums[3])
-                            }
-                        }
+
+            extractCompanyPricesFromMoeaea(doc, "台塑", "中油", fpcc)
+            if (!fpcc.has("g92")) {
+                extractCompanyPricesFromMoeaea(doc, "台塑石化", "中油", fpcc)
+            }
+
+            if (!cpc.has("g92") || !cpc.has("g95")) {
+                val cpcFallback = JSONObject()
+                extractCompanyPricesFromMoeaea(doc, "中油", "台塑", cpcFallback)
+                if (!cpcFallback.has("g92")) {
+                    extractCompanyPricesFromMoeaea(doc, "台灣中油", "台塑", cpcFallback)
+                }
+                for (k in listOf("g92", "g95", "g98", "diesel")) {
+                    if (!cpc.has(k) && cpcFallback.has(k)) {
+                        cpc.put(k, cpcFallback.getString(k))
                     }
                 }
+                if (cpc.has("g92") && !cpc.has("source")) {
+                    cpc.put("source", "經濟部能源署")
+                }
             }
-            if (!fpcc.has("g92")) {
-                val fpccSection = Regex("""台塑石化[\s\S]{0,160}""").find(fullText)?.value ?: ""
-                val nums = Regex("""\d{2}\.\d""").findAll(fpccSection).map { it.value }.toList()
-                if (nums.size >= 4) {
-                    fpcc.put("g92", nums[0])
-                    fpcc.put("g95", nums[1])
-                    fpcc.put("g98", nums[2])
-                    fpcc.put("diesel", nums[3])
+
+            // 嘗試擷取能源署公告日期
+            if (!cpc.has("effectiveDate")) {
+                Regex("""(\d{3,4}[/.-]\d{1,2}[/.-]\d{1,2})""").find(doc.text())?.let {
+                    cpc.put("effectiveDate", it.groupValues[1])
                 }
             }
         } catch (e: Exception) {
@@ -132,6 +257,15 @@ object OilDataFetcher {
             }
         } catch (e: Exception) {
             news.put("error", e.message ?: "新聞稿讀取失敗")
+        }
+
+        // 若前兩者皆未抓到中油價格但新聞稿已有公告牌價，做最終備援
+        if (!cpc.has("g92") && news.has("next92")) {
+            cpc.put("g92", news.optString("next92"))
+            cpc.put("g95", news.optString("next95"))
+            cpc.put("g98", news.optString("next98"))
+            cpc.put("diesel", news.optString("nextDiesel"))
+            cpc.put("source", "中油新聞稿")
         }
 
         result.put("cpc", cpc)
